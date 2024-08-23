@@ -1,0 +1,97 @@
+
+import motor.motor_asyncio
+import os
+from typing import Optional, List
+
+
+class DatabaseHandler:
+    """
+    A handler for interacting with a MongoDB database using Motor (async MongoDB driver).
+
+    Attributes:
+        client (AsyncIOMotorClient): The MongoDB client.
+        db (AsyncIOMotorDatabase): The specific database within MongoDB.
+        collection (AsyncIOMotorCollection): The collection used for storing and querying data.
+    """
+    
+    def __init__(self, database_name: str):
+        """
+        Initialize the DatabaseHandler.
+
+        Args:
+            database_name (str): The name of the database to connect to.
+        """
+        self.client = motor.motor_asyncio.AsyncIOMotorClient(os.getenv("MONGO_CONN_STR"))
+        self.db = self.client[database_name]
+        self.collection = self.db["data"]
+
+    async def insert(self, data: dict) -> None:
+        """
+        Insert a document into the collection.
+
+        Args:
+            data (dict): The data to insert.
+        """
+        await self.collection.insert_one(data)
+
+    async def find(self, query: dict) -> List[dict]:
+        """
+        Find all documents matching the query.
+
+        Args:
+            query (dict): The query to filter documents.
+
+        Returns:
+            List[dict]: A list of documents that match the query.
+        """
+        cursor = self.collection.find(query)
+        return await cursor.to_list(length=None)
+
+    async def find_one(self, query: dict) -> Optional[dict[str, str]]:
+        """
+        Find a single document matching the query.
+
+        Args:
+            query (dict): The query to filter documents.
+
+        Returns:
+            Optional[dict[str, str]]: A dictionary representing the document or None if not found.
+        """
+        return await self.collection.find_one(query)
+
+    async def update(self, query: dict, data: dict) -> None:
+        """
+        Update a document matching the query.
+
+        Args:
+            query (dict): The query to filter the document to update.
+            data (dict): The data to update the document with.
+        """
+        await self.collection.update_one(query, {"$set": data})
+
+    async def delete(self, query: dict) -> None:
+        """
+        Delete a document matching the query.
+
+        Args:
+            query (dict): The query to filter the document to delete.
+        """
+        await self.collection.delete_one(query)
+
+    async def delete_all(self) -> None:
+        """
+        Delete all documents in the collection.
+        """
+        await self.collection.delete_many({})
+
+    async def drop(self) -> None:
+        """
+        Drop the entire collection.
+        """
+        await self.collection.drop()
+
+    async def close(self) -> None:
+        """
+        Close the database connection.
+        """
+        self.client.close()

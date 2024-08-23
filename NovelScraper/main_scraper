@@ -1,0 +1,324 @@
+import os
+import re
+import sqlite3
+import time
+import dotenv
+from colored import *
+from typing import *
+from fake_useragent import UserAgent
+from ebooklib import epub
+from ebooklib.epub import *
+from bs4 import BeautifulSoup as soup
+import unicodedata
+import logging
+from urllib.parse import urljoin
+import requests
+import cloudscraper
+
+
+class NovelScraper:
+    REQUIRED_ENV_VARS = ["BUTTON_ID", "TEXT_CLASS", "MAX_RETRY"]
+    LOG_FILENAME_TEMPLATE = '{}.log'
+    LOG_LEVEL = logging.INFO
+    LOG_FORMAT = '%(asctime)s %(levelname)s: %(message)s'
+    LOG_DATEFMT = '%Y-%m-%d %H:%M:%S'
+    EPUB_DIR = "epub"
+
+    def __init__(self: Self, novel_name: str, novel_initial_url: str = None, batch_size: int = None, clean_scraped_data: bool = False, start_from_first:bool = False, start_from_chap: int = None) -> None:
+        dotenv.load_dotenv(override=True)
+
+        for var in self.REQUIRED_ENV_VARS:
+            if os.getenv(var) is None:
+                raise Exception(f"Missing required environment variable: {var}")
+
+        self.start_from_chap = start_from_chap
+        self.novel_name: str = novel_name.title() if novel_name else self.get_novel_name().title()
+        self.scraped_chapters = 0
+        self.clean_data: bool = clean_scraped_data
+        self.start_from_first: bool = start_from_first
+        self.button_tag: str = os.getenv(self.REQUIRED_ENV_VARS[0])
+        self.text_tag: str = os.getenv(self.REQUIRED_ENV_VARS[1])
+        self.output_file_path: str = os.path.join(self.EPUB_DIR, self.novel_name.replace(" ", "_"))
+        self.max_retries: int = int(os.getenv(self.REQUIRED_ENV_VARS[2]))
+
+        self.epub_book: EpubBook = EpubBook()
+        self.chapters: List[EpubHtml] = []
+        self.user_agent: UserAgent = UserAgent()
+        self.start_time: float = time.time()
+        self.initial_url: str = self.get_url(novel_initial_url)
+
+        os.makedirs(self.output_file_path, exist_ok=True)
+        self.LOG_FILENAME = os.path.join(self.output_file_path, self.LOG_FILENAME_TEMPLATE.format(self.novel_name))
+
+        self.logger = logging.getLogger(self.novel_name)
+        self.logger.setLevel(self.LOG_LEVEL)
+
+        file_handler = logging.FileHandler(self.LOG_FILENAME)
+        file_handler.setLevel(self.LOG_LEVEL)
+
+        formatter = logging.Formatter(self.LOG_FORMAT, datefmt=self.LOG_DATEFMT)
+        file_handler.setFormatter(formatter)
+
+        self.logger.addHandler(file_handler)
+
+        self.batch_size: int = batch_size if batch_size else self.get_int_input("Chapter Batch Size")
+        
+        self.scraper = cloudscraper.create_scraper()
+
+    def config_ebook_path(self: Self, initial: int, end: Optional[int] = None) -> None:
+        folder_range = f"{initial}-{end}" if end else f"{initial}-?"
+        self.output_file_path = os.path.join(self.EPUB_DIR, self.novel_name.replace(" ", "_"), folder_range)
+        self.logger.info(f"Output Path: {self.output_file_path}")
+
+    def get_int_input(self: Self, prompt: str) -> int:
+        while True:
+            user_input = input(f'{prompt}: ')
+            if user_input.lower() == 'q':
+                raise KeyboardInterrupt("User exited input.")
+            try:
+                return int(user_input)
+            except ValueError:
+                print("Invalid input. Please enter an integer or 'q' to quit.")
+
+    def get_novel_name(self: Self) -> str:
+        return input("Enter the name of the novel: ").title()
+    
+
+    def write_to_db(self: Self, value: str) -> None:
+        if not value:
+            return
+
+        conn = sqlite3.connect('novels.db')
+        c = conn.cursor()
+        novel_name = self.novel_name.replace('_', ' ')
+        
+        # Get the novel_id
+        c.execute('SELECT id FROM novels WHERE name = ?', (novel_name,))
+        novel_id = c.fetchone()[0]
+        
+        c.execute('INSERT INTO links (novel_id, url) VALUES (?, ?)', (novel_id, value))
+        conn.commit()
+        conn.close()
+
+
+    def get_url(self: Self, novel_url: str | None = None ) -> str:
+        conn = sqlite3.connect('novels.db')
+        c = conn.cursor()
+        novel_name = self.novel_name.replace('_', ' ')
+        
+        # Get the novel_id
+        c.execute('SELECT id FROM novels WHERE name = ?', (novel_name,))
+        result = c.fetchone()
+        
+        if result is None:
+            # Register the novel if it doesn't exist
+            self.register_novel()
+            if novel_url:
+                self.initial_url = novel_url
+                chapter_url = novel_url
+            else:
+                chapter_url = input("Enter the URL of the first chapter: ")
+            self.write_to_db(value=chapter_url)
+            c.close()
+            conn.close()
+            return chapter_url
+
+        novel_id = result[0]
+
+        if self.start_from_chap:
+            # Fetch URL where self.start_from_chap is in the URL
+            c.execute('SELECT url FROM links WHERE novel_id = ? AND url LIKE ?', (novel_id, f'%{self.start_from_chap}%'))
+            row = c.fetchone()
+        else:
+            order = 'ASC' if self.start_from_first else 'DESC'
+            c.execute(f'SELECT url FROM links WHERE novel_id = ? ORDER BY id {order} LIMIT 1', (novel_id,))
+            row = c.fetchone()
+        
+        c.close()
+        conn.close()
+
+        if row:
+            return row[0]
+        else:
+            # Register the novel if no URL is found
+            self.register_novel()
+            if self.initial_novel_url:
+                chapter_url = self.initial_novel_url
+            else:
+                chapter_url = input("Enter the URL of the first chapter: ")
+            self.write_to_db(value=chapter_url)
+            return chapter_url
+
+    def register_novel(self: Self) -> None:
+        conn = sqlite3.connect('novels.db')
+        c = conn.cursor()
+        c.execute('INSERT INTO novels (name) VALUES (?)', (self.novel_name,))
+        conn.commit()
+        conn.close()
+    # Cleaners
+
+
+
+    '''____________________________________________________________'''
+
+    def get_last_chapter_scraped(self: Self) -> Optional[int]:
+        if not os.path.isdir(self.output_file_path):
+            return None
+
+        highest_value = None
+        for folder_name in os.listdir(self.output_file_path):
+            match = re.match(r"(\d+)-(\d+)", folder_name)
+            if match:
+                if os.path.isdir(os.path.join(self.output_file_path, folder_name)):
+                    start, end = map(int, match.groups())
+                    highest_value = end if highest_value is None else max(highest_value, end)
+        return highest_value
+
+    def find_next_chapter_link(self: Self, page_soup: soup, current_url: str) -> Optional[str]:
+        next_button = page_soup.find("a", {"id": self.button_tag})
+        if next_button:
+            next_link = next_button.get("href")
+            if next_link and next_link.strip():
+                full_next_link = urljoin(current_url, next_link)
+                if full_next_link == urljoin(current_url, '/'):
+                    return None
+                return full_next_link
+        return None
+    
+    def get_num_from_string(self: Self, string: str) -> int:
+        matches = re.findall(r'\d{1,4}', string)
+        return int(matches[-1]) if matches else None
+
+    def scrape_one_webpage(self: Self, web_url: str, webpage_no: int, retry_no: int = 1) -> Tuple[bool, Optional[str]]:
+        has_more_pages: bool = True
+        current_url: str = web_url
+
+        while True:
+            self.scraper.headers.update({'User-Agent': self.user_agent.random})
+            try:
+                print(f'Scraping {webpage_no} | URL {current_url} | retry {retry_no}')
+                req = self.scraper.get(current_url)
+                req.raise_for_status()
+                webpage_in_html: str = req.content
+                req.close()
+
+                parsed_html_webpage = soup(webpage_in_html, "html.parser")
+                next_url = self.find_next_chapter_link(parsed_html_webpage, current_url)
+
+                if req.history:
+                    current_url = req.url
+                
+                if not next_url:
+                    has_more_pages = False
+                    self.logger.info(f'No more chapters found at {current_url}.')
+                    break
+
+                relevant_html_part = parsed_html_webpage.find("div", {"class": self.text_tag})
+                if relevant_html_part:
+                    chapter = EpubHtml(
+                        title=f"Chapter {webpage_no}", file_name=f"chapter{webpage_no}.xhtml", lang='en')
+                    chapter.content = f'<h2>Chapter {webpage_no}</h2>{self.clean_text(relevant_html_part.prettify())}'
+                    self.epub_book.add_item(chapter)
+                    self.chapters.append(chapter)
+                    self.logger.info(f'Success {webpage_no} | URL {current_url} | retry {retry_no}')
+                    self.scraped_chapters += 1
+                    return has_more_pages, next_url
+
+            except requests.TooManyRedirects as e:
+                self.logger.error(f"Too Many Redirects: {e}")
+                has_more_pages = False
+                break
+
+            except requests.RequestException as e:
+                self.logger.error(f"Request Exception: {e}")
+
+            if retry_no <= self.max_retries:
+                self.logger.info(f'Retrying {webpage_no} for the {retry_no} time.')
+                time.sleep(2 ** retry_no)
+                return self.scrape_one_webpage(current_url, webpage_no, retry_no + 1)
+            self.logger.error(f'Failed {webpage_no} after {retry_no} attempts.')
+            break
+
+        return False, None
+
+    def create_epub(self: Self, output_file_name: str, initial: int, end: int) -> None:
+        self.epub_book.set_title(self.novel_name)
+        self.epub_book.set_language('en')
+
+        style = 'BODY {color: white;}'
+        nav_css = EpubItem(
+            uid="style_nav", file_name="style/nav.css", media_type="text/css", content=style
+        )
+
+        self.epub_book.add_item(nav_css)
+
+        self.epub_book.toc = (self.chapters)
+        self.epub_book.spine = ['nav'] + self.chapters
+        self.epub_book.add_item(EpubNcx())
+        self.epub_book.add_item(self.get_epub_css())
+        self.epub_book.add_item(self.get_epub_nav())
+        epub.write_epub(output_file_name, self.epub_book, {})
+
+    def main(self: Self) -> None:
+        start = self.get_last_chapter_scraped()
+        start = 1 if start is None else start + 1
+        planned_end = start + self.batch_size - 1
+        actual_end = start
+
+        self.config_ebook_path(start, planned_end)
+        os.makedirs(self.output_file_path, exist_ok=True)
+        self.logger.info(f'Starting the scraper for "{self.novel_name}" from {start} to {planned_end}.')
+
+        current_url = self.initial_url
+        self.logger.info(f"Starting URL: {current_url}")
+        print(f'Starting URL: {current_url}')
+
+        has_more_pages = True
+
+        for webpage_no in range(start, planned_end + 1):
+            if not has_more_pages:
+                self.write_to_db(current_url)
+                break
+
+            has_more_pages, current_url = self.scrape_one_webpage(current_url, webpage_no)
+
+            actual_end = webpage_no
+
+        if current_url:
+            self.write_to_db(current_url)
+            
+        if actual_end < planned_end:
+            # Update the folder name to reflect the actual range of chapters scraped
+            new_output_path = os.path.join(self.EPUB_DIR, self.novel_name.replace(" ", "_"), f"{start}-{actual_end}")
+            os.rename(self.output_file_path, new_output_path)
+            self.output_file_path = new_output_path
+
+        output_file_name = os.path.join(
+            self.output_file_path, f"{self.novel_name} - {start}-{actual_end}.epub")
+        self.create_epub(output_file_name, start, actual_end)
+
+        self.logger.info(f'Successfully created "{self.novel_name}" EPUB from chapter {start} to {actual_end}.')
+        print(f'Successfully created "{self.novel_name}" EPUB from chapter {start} to {actual_end}.')
+
+        self.end_time = time.time()
+        print('Total Time Taken:', self.end_time - self.start_time)
+        self.logger.info('Total Time Taken: %s', str(self.end_time - self.start_time))
+
+    def get_epub_css(self: Self) -> EpubItem:
+        css_content = '''
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            color: black;
+        }
+        h1, h2 {
+            text-align: center;
+        }
+        '''
+        return EpubItem(
+            uid="style_css", file_name="style/style.css", media_type="text/css", content=css_content
+        )
+
+    def get_epub_nav(self: Self) -> EpubNav:
+        nav = EpubNav()
+        return nav

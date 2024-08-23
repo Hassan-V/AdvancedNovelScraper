@@ -1,0 +1,122 @@
+from __future__ import annotations
+import asyncio
+
+from selenium.webdriver.chrome.webdriver import WebDriver
+from selenium.webdriver.common.by import By
+from typing import List, Dict
+from selenium.webdriver.remote.webelement import WebElement
+from selenium.common.exceptions import NoSuchElementException
+from NovelScraper import StateUtilities
+
+
+class ContentSelector:
+    def __init__(self, selector_url: str, selector_page_number: int = None, driver: WebDriver = None):
+        """
+        A class to dynamically select the XPath or CSS Selector for specific content on a webpage.
+        Intended to be used once per domain to fetch and store the selector. For scraping and fetching data,
+        a lightweight class/method should be used. This can also be employed as a fallback measure if the stored selector fails.
+
+        :param selector_url: The URL of the page whose content selector is to be fetched.
+        :param selector_page_number: (Optional) The page number if dealing with paginated content. Not needed for standalone usage.
+        :param driver: (Optional) A WebDriver instance. If not provided, a new driver is initialized using URLFetcher.
+        """
+        self.url = selector_url
+        self.page_number = selector_page_number
+        self.driver = driver if driver else StateUtilities.init_driver()
+
+    def get_wrapper_elements(self, paragraphs: List[WebElement], max_depth: int = 2) -> Dict[str, List[WebElement]]:
+        """
+        Maps paragraphs to their parent wrappers based on the closest ancestor with an identifiable attribute.
+
+        :param paragraphs: A list of WebElements representing the paragraph tags to be analyzed.
+        :param max_depth: The maximum depth of ancestors to consider when searching for a valid wrapper.
+        :return: A dictionary mapping wrapper identifiers (id, class, or tag) to the list of paragraph elements they contain.
+        """
+        wrapper_map = {}
+
+        for p in paragraphs:
+            try:
+                parent = self.find_valid_ancestor(p, max_depth)
+
+                if parent:
+                    identifier = parent.get_attribute('id') or parent.get_attribute('class')
+
+                    if not identifier:
+                        identifier = parent.tag_name
+
+                    if identifier not in wrapper_map:
+                        wrapper_map[identifier] = []
+                    wrapper_map[identifier].append(p)
+            except NoSuchElementException:
+                continue
+
+        return wrapper_map
+
+    @staticmethod
+    def find_valid_ancestor(element: WebElement, max_depth: int) -> None | WebElement:
+        """
+        Finds the nearest ancestor element that has a valid identifying attribute (id or class).
+
+        :param element: The WebElement to start searching from.
+        :param max_depth: The maximum depth of ancestors to traverse.
+        :return: The first valid ancestor element found, or None if no valid ancestor exists.
+        """
+        current_element = element
+        current_depth = 0
+
+        while current_depth < max_depth:
+            try:
+                parent = current_element.find_element(By.XPATH, 'ancestor::*[not(self::p)][1]')
+
+                if parent.get_attribute('id') or parent.get_attribute('class'):
+                    return parent
+
+                current_element = parent
+                current_depth += 1
+            except NoSuchElementException:
+                break
+
+        return None
+
+    @staticmethod
+    def find_largest_wrapper(wrapper_map: dict) -> str:
+        """
+        Identifies the wrapper containing the most paragraph elements, with a minimum threshold of 10 paragraphs.
+
+        :param wrapper_map: A dictionary mapping wrapper identifiers to lists of paragraph elements.
+        :return: The identifier of the wrapper with the most paragraph elements, or a message if no wrapper meets the threshold.
+        """
+        largest_wrapper = None
+        max_count = 0
+
+        for wrapper_identifier, ps in wrapper_map.items():
+            if len(ps) >= 10 and len(ps) > max_count:
+                max_count = len(ps)
+                largest_wrapper = wrapper_identifier
+
+        return largest_wrapper if largest_wrapper else "No wrapper found with 10 or more <p> tags"
+
+    async def fetch_content_selector(self):
+        """
+        Fetches and identifies the content selector for the page based on paragraph wrappers.
+
+        :return: The identifier of the most suitable wrapper for extracting content.
+        """
+        self.driver.get(self.url)
+        paragraphs = self.driver.find_elements(By.TAG_NAME, 'p')
+
+        wrapper_map = self.get_wrapper_elements(paragraphs)
+
+        wrapper_info = self.find_largest_wrapper(wrapper_map)
+        return wrapper_info
+
+# Example usage
+async def main():
+    url: str = 'https://lightnovel.novelupdates.net/book/i-am-the-source-of-darkness-causing-chaos-in-the-eternal-heavens/chapter-51'
+    page_number: int = 51
+    selector = ContentSelector(url, page_number)
+    largest_content = await selector.fetch_content_selector()
+    print(largest_content)
+
+if __name__ == '__main__':
+    asyncio.run(main())
