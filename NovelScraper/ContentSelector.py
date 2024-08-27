@@ -10,20 +10,20 @@ from NovelScraper import StateUtilities
 
 
 class ContentSelector:
-    def __init__(self, selector_url: str, selector_page_number: int = None, driver: WebDriver = None):
+    def __init__(self, selector_url: str, driver: WebDriver = None):
         """
         A class to dynamically select the XPath or CSS Selector for specific content on a webpage.
         Intended to be used once per domain to fetch and store the selector. For scraping and fetching data,
         a lightweight class/method should be used. This can also be employed as a fallback measure if the stored selector fails.
 
         :param selector_url: The URL of the page whose content selector is to be fetched.
-        :param selector_page_number: (Optional) The page number if dealing with paginated content. Not needed for standalone usage.
         :param driver: (Optional) A WebDriver instance. If not provided, a new driver is initialized using URLFetcher.
         """
         self.url = selector_url
-        self.page_number = selector_page_number
-        self.driver = driver if driver else StateUtilities.init_driver()
-
+        if driver is None:
+            self.driver = StateUtilities.init_driver()
+        else:
+            self.driver = driver
     def get_wrapper_elements(self, paragraphs: List[WebElement], max_depth: int = 2) -> Dict[str, List[WebElement]]:
         """
         Maps paragraphs to their parent wrappers based on the closest ancestor with an identifiable attribute.
@@ -108,15 +108,18 @@ class ContentSelector:
         wrapper_map = self.get_wrapper_elements(paragraphs)
 
         wrapper_info = self.find_largest_wrapper(wrapper_map)
+        self.driver.quit()
         return wrapper_info
+
+
 
 # Example usage
 async def main():
-    url: str = 'https://lightnovel.novelupdates.net/book/i-am-the-source-of-darkness-causing-chaos-in-the-eternal-heavens/chapter-51'
-    page_number: int = 51
-    selector = ContentSelector(url, page_number)
+    url: str = "https://lightnovel.novelupdates.net/book/i-am-the-source-of-darkness-causing-chaos-in-the-eternal-heavens/chapter-1-transmigration-into-xuanhuan-starting-with-canceling-the-engagement"
+    selector = ContentSelector(url)
     largest_content = await selector.fetch_content_selector()
     print(largest_content)
+
 
 if __name__ == '__main__':
     asyncio.run(main())

@@ -32,6 +32,11 @@ class Page:
     def __repr__(self):
         return self.__str__()
 
+    def __lt__(self, other: 'Page') -> bool:
+        if not isinstance(other, Page):
+            return NotImplemented
+        return self.serial_tag < other.serial_tag
+
     async def clear_content(self) -> None:
         """
         Asynchronously clears the content of the page.

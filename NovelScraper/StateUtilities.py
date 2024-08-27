@@ -5,8 +5,8 @@ from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from fake_useragent import UserAgent
 
 class Direction(Enum):
-    FORWARD = 0
-    BACKWARD = 1
+    FORWARD = 1
+    BACKWARD = 0
 
 
 class Status(Enum):

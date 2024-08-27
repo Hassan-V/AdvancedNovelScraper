@@ -1,4 +1,5 @@
 #URLFetcher.py
+import asyncio
 import re
 import inflect
 from typing import List, Optional, Dict
@@ -107,14 +108,16 @@ class URLFetcher:
         :param current_page:    |   int, the current page number
         :returns:               |   URLElement if successful, None otherwise
         """
-        page_pattern = re.compile(r'(?:chap|chapter)[\D_]*(\d+|[IVXLCDM]+|[\w\-]+)', re.IGNORECASE)
+        page_pattern = re.compile(
+            r'(?:chap|chapter)[\D_]*(\d+|[IVXLCDM]+|[\w\-]+)(?:[\-](\d+))?',
+            re.IGNORECASE
+        )
         test_page = self.validate_direction(current_page)
         count = 0
         for url_data in urls:
             url = url_data.url
             page_match = page_pattern.search(url)
             if page_match:
-
                 if (self.handle_int(page_match, test_page) or
                     self.handle_roman(page_match, test_page) or
                     not self.handle_words(test_page)) and (url_data.url_id or url_data.url_class):
@@ -197,7 +200,6 @@ class URLFetcher:
         :return: Optional[int], the next page number in the specified direction.
         :raises InvalidDirectionError: If the provided direction is invalid.
         """
-
         if self.direction.value == 1:
             return current_page + 1
         elif self.direction.value == 0:
@@ -253,12 +255,13 @@ class URLFetcher:
             num -= val[i] * count
         return len(roman_num)
 
-'''async def main():
+async def main():
     fetcher = URLFetcher()
-    fetcher.url = "https://boxnovel.vip/novel/claiming-my-possessive-ceo-husband/page-436-i-hope-you-dont-fail-to-appreciate-kindness"
-    fetcher.current_page_number = 436
+    fetcher.url = "https://lightnovel.novelupdates.net/book/i-am-the-source-of-darkness-causing-chaos-in-the-eternal-heavens/chapter-1-transmigration-into-xuanhuan-starting-with-canceling-the-engagement"
+    fetcher.current_page_number = 1
+    fetcher.depth = 1
     result = await fetcher.fetch_url()
     print(result)
 
 if __name__ == "__main__":
-    asyncio.run(main())'''
+    asyncio.run(main())
