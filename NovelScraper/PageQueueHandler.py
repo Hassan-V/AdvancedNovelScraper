@@ -32,13 +32,3 @@ class PageQueueHandler:
         :return: The Page object retrieved from the queue.
         """
         return await self.queue.get()
-
-    async def update_page(self, page: Page) -> None:
-        """
-        Placeholder method for updating a Page object in the queue.
-        This method is currently not implemented.
-
-        :param page: The Page object to be updated.
-        """
-        # TODO: Implement method
-        pass

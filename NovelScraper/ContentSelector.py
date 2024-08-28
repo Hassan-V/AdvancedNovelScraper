@@ -3,7 +3,7 @@ import asyncio
 
 from selenium.webdriver.chrome.webdriver import WebDriver
 from selenium.webdriver.common.by import By
-from typing import List, Dict
+from typing import List, Dict, Optional, Any
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.common.exceptions import NoSuchElementException
 from NovelScraper import StateUtilities
@@ -24,7 +24,9 @@ class ContentSelector:
             self.driver = StateUtilities.init_driver()
         else:
             self.driver = driver
-    def get_wrapper_elements(self, paragraphs: List[WebElement], max_depth: int = 2) -> Dict[str, List[WebElement]]:
+
+    def get_wrapper_elements(self, paragraphs: List[WebElement], max_depth: int = 2) -> dict[
+        str | None, dict[str, str | None | list[Any]]]:
         """
         Maps paragraphs to their parent wrappers based on the closest ancestor with an identifiable attribute.
 
@@ -39,21 +41,21 @@ class ContentSelector:
                 parent = self.find_valid_ancestor(p, max_depth)
 
                 if parent:
-                    identifier = parent.get_attribute('id') or parent.get_attribute('class')
-
-                    if not identifier:
-                        identifier = parent.tag_name
+                    identifier = parent.get_attribute('id') or parent.get_attribute('class') or parent.tag_name
 
                     if identifier not in wrapper_map:
-                        wrapper_map[identifier] = []
-                    wrapper_map[identifier].append(p)
+                        wrapper_map[identifier] = {'id': parent.get_attribute('id'),
+                                                   'class': parent.get_attribute('class'),
+                                                   'tag': parent.tag_name,
+                                                   'elements': []}
+                    wrapper_map[identifier]['elements'].append(p)
             except NoSuchElementException:
                 continue
 
         return wrapper_map
 
     @staticmethod
-    def find_valid_ancestor(element: WebElement, max_depth: int) -> None | WebElement:
+    def find_valid_ancestor(element: WebElement, max_depth: int) -> Optional[WebElement]:
         """
         Finds the nearest ancestor element that has a valid identifying attribute (id or class).
 
@@ -79,38 +81,42 @@ class ContentSelector:
         return None
 
     @staticmethod
-    def find_largest_wrapper(wrapper_map: dict) -> str:
+    def find_largest_wrapper(wrapper_map: Dict[str, Dict[str, List[WebElement]]]) -> dict[str, list[WebElement]] | dict[
+        str, None]:
         """
         Identifies the wrapper containing the most paragraph elements, with a minimum threshold of 10 paragraphs.
 
         :param wrapper_map: A dictionary mapping wrapper identifiers to lists of paragraph elements.
-        :return: The identifier of the wrapper with the most paragraph elements, or a message if no wrapper meets the threshold.
+        :return: A dictionary containing 'id', 'class', and 'tag' of the largest wrapper.
         """
         largest_wrapper = None
         max_count = 0
 
-        for wrapper_identifier, ps in wrapper_map.items():
-            if len(ps) >= 10 and len(ps) > max_count:
-                max_count = len(ps)
-                largest_wrapper = wrapper_identifier
+        for wrapper_identifier, wrapper_info in wrapper_map.items():
+            elements = wrapper_info['elements']
+            if len(elements) >= 10 and len(elements) > max_count:
+                max_count = len(elements)
+                largest_wrapper = wrapper_info
 
-        return largest_wrapper if largest_wrapper else "No wrapper found with 10 or more <p> tags"
+        if largest_wrapper:
+            return {'id': largest_wrapper['id'], 'class': largest_wrapper['class'], 'tag': largest_wrapper['tag']}
+        else:
+            return {'id': None, 'class': None, 'tag': None}
 
-    async def fetch_content_selector(self):
+    async def fetch_content_selector(self) -> Dict[str, Optional[str]]:
         """
         Fetches and identifies the content selector for the page based on paragraph wrappers.
 
-        :return: The identifier of the most suitable wrapper for extracting content.
+        :return: A dictionary containing 'id', 'class', and 'tag' of the most suitable wrapper for extracting content.
         """
         self.driver.get(self.url)
         paragraphs = self.driver.find_elements(By.TAG_NAME, 'p')
 
         wrapper_map = self.get_wrapper_elements(paragraphs)
 
-        wrapper_info = self.find_largest_wrapper(wrapper_map)
+        largest_wrapper_info = self.find_largest_wrapper(wrapper_map)
         self.driver.quit()
-        return wrapper_info
-
+        return largest_wrapper_info
 
 
 # Example usage

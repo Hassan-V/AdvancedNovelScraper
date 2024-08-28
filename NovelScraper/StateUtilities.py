@@ -44,7 +44,7 @@ def init_driver() -> webdriver.Firefox:
     """
 
     options = FirefoxOptions()
-    options.add_argument('--headless')  # Run in headless mode
+    #options.add_argument('--headless')  # Run in headless mode
     options.add_argument('--no-sandbox')
 
     # Create a UserAgent instance and get a random user agent

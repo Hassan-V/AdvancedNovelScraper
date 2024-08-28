@@ -54,14 +54,14 @@ class Cleaner:
         #TODO
         pass
 
-    def clean_text(self, data: str) -> str:
+    def clean_text(self, data: List[str]) -> List[str]:
         if not self.clean_data:
-            return str(data)
+            return data
         data = unicodedata.normalize('NFKC', data)
         data = self.remove_pattern(data)
         data = self.remove_exclusions(data)
         data = self.remove_last_p_tags(data)
-        return str(data)
+        return data
 
     def to_dict(self) -> dict:
         return {
