@@ -32,6 +32,9 @@ class URLElement:
     def __repr__(self) -> str:
         return self.__str__()
 
+    def to_dict(self):
+        return {"url":self.url, "url_id":self.url_id, "url_class":self.url_class}
+
 
 def init_driver() -> webdriver.Firefox:
     """
@@ -44,7 +47,7 @@ def init_driver() -> webdriver.Firefox:
     """
 
     options = FirefoxOptions()
-    #options.add_argument('--headless')  # Run in headless mode
+    options.add_argument('--headless')  # Run in headless mode
     options.add_argument('--no-sandbox')
 
     # Create a UserAgent instance and get a random user agent

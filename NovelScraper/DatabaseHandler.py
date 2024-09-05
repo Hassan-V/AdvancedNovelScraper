@@ -1,3 +1,4 @@
+from sqlite3 import DatabaseError
 
 import motor.motor_asyncio
 import os
@@ -95,3 +96,12 @@ class DatabaseHandler:
         Close the database connection.
         """
         self.client.close()
+
+    async def db_recreation(self, db = "TheDatabaseName"):
+        client = self.client
+        db = db
+
+        try:
+            await client.drop_database(db)
+        except DatabaseError:
+            await client.create_database(db)

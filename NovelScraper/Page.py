@@ -29,6 +29,20 @@ class Page:
     def __repr__(self):
         return self.__str__()
 
+    def __eq__(self, other: 'Page') -> bool:
+        """
+        Compare two Page objects by excluding ephemerals like timestamps.
+        """
+        if not isinstance(other, Page):
+            return NotImplemented
+        return self._url == other._url and self._serial_tag == other._serial_tag
+
+    def __hash__(self) -> int:
+        """
+        Generate a hash based on the non-ephemeral attributes of the Page object.
+        """
+        return hash((self._url, self._serial_tag))
+
     def __lt__(self, other: 'Page') -> bool:
         if not isinstance(other, Page):
             return NotImplemented
@@ -117,7 +131,7 @@ class Page:
         self._content = another_page.content if another_page.content else self._content
         self._timestamp = another_page.timestamp
 
-    def to_dict(self, keep_content: bool = True) -> dict:
+    def to_dict(self, keep_content: bool = False) -> dict:
         """
         Converts the Page object to a dictionary.
         :param keep_content: Boolean, Controls whether to keep the content or not.

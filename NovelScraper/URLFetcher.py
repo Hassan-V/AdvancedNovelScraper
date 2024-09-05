@@ -137,7 +137,7 @@ class URLFetcher:
         if not self.url:
             raise ValueError("URL is not configured")
 
-        elif not self.current_page_number:
+        elif self.current_page_number is None or self.current_page_number < 0:
             raise ValueError("Current page number is not configured")
 
         urls = await self.fetch_urls()
@@ -255,12 +255,16 @@ class URLFetcher:
             num -= val[i] * count
         return len(roman_num)
 
+    async def fetch_urls_to_list(self):
+        urls: List[URLElement] = await self.fetch_urls()
+        return [link.to_dict() for link in urls]
+
 async def main():
     fetcher = URLFetcher()
     fetcher.url = "https://lightnovel.novelupdates.net/book/i-am-the-source-of-darkness-causing-chaos-in-the-eternal-heavens/chapter-1-transmigration-into-xuanhuan-starting-with-canceling-the-engagement"
     fetcher.current_page_number = 1
     fetcher.depth = 1
-    result = await fetcher.fetch_url()
+    result = await fetcher.fetch_urls_to_list()
     print(result)
 
 if __name__ == "__main__":

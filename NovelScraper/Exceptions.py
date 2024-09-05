@@ -63,9 +63,40 @@ class InvalidStatusCodeError(Exception):
         super().__init__(f'Invalid Status Code: {status_code}. Please choose "0" or "1".')
 
 class InvalidStateError(Exception):
+    """
+    Exception raised when an invalid state is provided or configured incorrectly.
+
+    Args:
+        state (str): The invalid state that caused the exception.
+
+    Example:
+        raise InvalidStateError(state)
+    """
+
     def __init__(self, state: str) -> None:
         """
-        #TODO
-        :param state:
+        Initializes the InvalidStateError with a message indicating the invalid state.
+
+        :param state: The invalid state that was encountered.
         """
-        super().__init__(f"Invalid State: {state} may not configured correctly")
+        super().__init__(f"Invalid State: {state} may not be configured correctly")
+
+
+class NoNewChapterFound(Exception):
+    """
+    Exception raised when no new chapters are found for a specified domain.
+
+    Args:
+        domain (str): The domain where no new chapters were found.
+
+    Example:
+        raise NoNewChapterFound(domain)
+    """
+
+    def __init__(self, domain: str) -> None:
+        """
+        Initializes the NoNewChapterFound exception with a message indicating no new chapters were found.
+
+        :param domain: The domain to check for new chapters.
+        """
+        super().__init__(f"No New Chapters Found! Please confirm that new chapters have been released on domain {domain}")

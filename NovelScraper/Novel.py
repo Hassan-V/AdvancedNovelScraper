@@ -1,7 +1,7 @@
 import asyncio
+import traceback
 from datetime import datetime
-from os import waitid
-from time import sleep
+from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlparse, urljoin
 
@@ -11,12 +11,14 @@ from NovelScraper import StateUtilities
 from NovelScraper.Cleaner import Cleaner
 from NovelScraper.ContentSelector import ContentSelector
 from NovelScraper.DatabaseHandler import DatabaseHandler
-from NovelScraper.Exceptions import InvalidStateError
+from NovelScraper.Exceptions import InvalidStateError, NoNewChapterFound
 from NovelScraper.NovelLogger import NovelLogger
 from NovelScraper.Page import Page
 from NovelScraper.PageQueueHandler import PageQueueHandler
 from NovelScraper.StateUtilities import Status
 from NovelScraper.URLFetcher import URLFetcher
+from ebooklib import epub
+from ebooklib.epub import EpubItem, EpubNav, EpubNcx, EpubHtml
 
 
 class Novel:
@@ -43,7 +45,7 @@ class Novel:
     DB_NAME = 'TheDatabaseName'
 
     def __init__(self, title: str, batch_size: int = 150, url_for_first_page: Optional[str] = None,
-                 clean: bool = False, override: bool = False, ignore_current_page: bool = False) -> None:
+                 clean: bool = False, override: bool = False, ignore_current_page: bool = False, starting_chap: int = 1) -> None:
         """
         Initializes a Novel instance.
 
@@ -58,16 +60,19 @@ class Novel:
         self.selectors: dict = {
             'url_selector_type': None,
             'url_selector_value': None,
-            'content_selector_type': None,
+            'content_selector_type': None,  
             'content_selector_value': None
         }
-        self.start_chapter_number: int = 1
-        self.terminate = False
+        self.start_chapter_number: int = starting_chap
+        self.terminate = True
         self.title: str = title.title()
         self.processed_chapters = 0
         self.batch_size = batch_size
+        self.epub_book = epub.EpubBook()
         self.url_of_start_page = url_for_first_page
         self.override = override
+        self.end_checkpoint = 0
+        self.start_checkpoint = 0
         self.clean = clean
         self.pages: List[Page] = []
         self.logger = NovelLogger()
@@ -95,7 +100,7 @@ class Novel:
 
     @classmethod
     async def create(cls, title: str, batch_size: int = 150, url_for_first_page: Optional[str] = None,
-                     clean: bool = False, override: bool = False, ignore_current_page: bool = False):
+                     clean: bool = False, override: bool = False, ignore_current_page: bool = False, starting_chapter = 1):
         """
         Asynchronously creates and initializes a Novel object.
 
@@ -106,16 +111,21 @@ class Novel:
             clean (bool): Determines if data cleaning is enabled.
             override (bool): Determines if existing configurations should be overridden.
             ignore_current_page (bool): Whether to ignore the current page during processing.
+            starting_chapter (int): configures the starting chapter number
 
         Returns:
             Novel: An initialized Novel object.
         """
-        self = cls(title, batch_size, url_for_first_page, clean, override, ignore_current_page)
+        self = cls(title, batch_size, url_for_first_page, clean, override, ignore_current_page, starting_chapter)
         await self.async_init()
         self.processed_chapters = len(self.pages)
         self.clean = self.cleaner.clean_data
         if not self.selectors_configured:
             await self.configure_selectors()
+        self.processed_chapters = len(self.pages)
+        # Convert the list to a set to remove duplicates, then convert back to a list
+        self.pages = list(set(self.pages))
+        self.sort_pages()
         return self
 
     def __str__(self):
@@ -158,9 +168,11 @@ class Novel:
             'domain': self.domain,
             'logger': "self.logger.to_dict()",
             'timestamp': self.timestamp,
-            'ignore_current_page': self.ignore_current_page,
+            'ignore_current_page': True,
             'selectors': self.selectors,
-            'selectors_configured': self.selectors_configured if self.selectors else False
+            'selectors_configured': self.selectors_configured if self.selectors else False,
+            'start_checkpoint': self.start_checkpoint,
+            'end_checkpoint': self.end_checkpoint,
         }
 
     def from_dict(self, data: dict) -> None:
@@ -181,6 +193,8 @@ class Novel:
         self.ignore_current_page = data['ignore_current_page']
         self.selectors = data['selectors'] if 'selectors' in data else self.selectors
         self.selectors_configured = data['selectors_configured'] if 'selectors_configured' in data else False
+        self.start_checkpoint = data ['start_checkpoint'] if 'start_checkpoint' in data else self.start_checkpoint
+        self.end_checkpoint = data ['end_checkpoint'] if 'end_checkpoint' in data else self.end_checkpoint
 
     @staticmethod
     def get_domain(novel_first_url: str) -> Optional[str]:
@@ -321,15 +335,11 @@ class Novel:
         # Fetch content
         if self.selectors['content_selector_type'].lower() == 'id':
             content_elements = self.driver.find_elements(By.ID, self.selectors['content_selector_value'])
-            print('id works')
         else:
             content_elements = self.driver.find_elements(By.CLASS_NAME, self.selectors['content_selector_value'])
-            print([element.text for element in content_elements])
-            print('class works')
 
         #for element in content_elements:
             #print(element.text)
-        print()
 
         content = [element.text for element in content_elements]
 
@@ -348,60 +358,153 @@ class Novel:
             if href:
                 next_url = urljoin(self.driver.current_url, href)
 
-        print([element.text for element in next_url_elements])
         new_page = Page(chapter_url, chapter_number, content)
+        print(new_page)
         return new_page, next_url
 
-    async def scrape_handler(self):
-        url = self.pages[-1].url
-        for i in range(1, self.batch_size + 1):
-            current_page_number = self.processed_chapters + i
-            new_page, url = await self.get_chapter(url, current_page_number)
-            await self.page_queue.add_page(new_page)
-
-    async def clean_and_structure(self):
-        page = await self.page_queue.get_page()
-        cleaned_content = self.cleaner.clean_text(page.content)
-        self.pages.append(page)
-
-    async def single_scraper(self):
+    async def scrape_novel(self, restart):
+        start_page = None
         print("Scraping Start")
-        url = self.pages[-1].url if len(self.pages) > 0 else self.url_of_start_page
-        if len(self.pages) != 0 and self.ignore_current_page and url:
+        if restart:
+            start_page = self.pages[0]
+            url = start_page.url
+
+        elif self.end_checkpoint == 0 or len(self.pages) == 0:
+            url = self.url_of_start_page
+
+        else:
+            start_page = self.pages[self.end_checkpoint-1]
+            url = start_page.url
+
+        if restart:
+            self.pages = []
+            self.processed_chapters = len(self.pages)
+
+        if len(self.pages) != 0 and self.ignore_current_page and url and not restart:
             current_page_number = self.processed_chapters + 1
             new_page, url = await self.get_chapter(url, current_page_number)
             self.ignore_current_page = False
+
+        if isinstance(start_page, Page):
+            self.start_checkpoint = start_page.serial_tag
+        else:
+            self.start_checkpoint = 0
 
         for i in range(1,self.batch_size+1):
             if not url:
                 self.ignore_current_page = True
                 break
-            print(f'Hello: {i}')
             current_page_number = self.processed_chapters + i
             new_page, url = await self.get_chapter(url,current_page_number)
-            #await self.page_queue.add_page(new_page)
+            await self.page_queue.add_page(new_page)
             self.pages.append(new_page)
-        self.terminate = True
 
-    async def parallel_cleaner(self):
-        print("Cleaning and Structure")
-        while not self.terminate:
-            if self.page_queue.queue.qsize() > 0 and self.clean:
-                page = await self.page_queue.get_page()
-                cleaned_content = self.cleaner.clean_text(page.content)
-                page.content = cleaned_content
-                self.pages.append(page)
+            self.end_checkpoint = new_page.serial_tag
+        self.terminate = False
+
+    def convert_to_ebook_html(self) -> (List[EpubHtml], int):
+        chapters: List[EpubHtml] = []
+
+        # Filter pages based on serial_tag within the start and end checkpoints
+        relevant_pages = [page for page in self.pages if
+                          self.start_checkpoint < page.serial_tag <= self.end_checkpoint]
+
+        if not relevant_pages:
+            raise NoNewChapterFound(self.domain)
+
+        for page in relevant_pages:
+            # Ensure page.content is handled correctly
+            if isinstance(page.content, str):
+                content = page.content
+            elif isinstance(page.content, list):
+                content = ''.join(page.content)
             else:
-                sleep(2)
+                content = ''
+
+            epub_page = EpubHtml(
+                title=f'Chapter: {page.serial_tag}',
+                file_name=f'chapter_{page.serial_tag}.xhtml'
+            )
+            epub_page.content = f'<html><body><h1>Chapter: {page.serial_tag}</h1>{content}</body></html>'
+            chapters.append(epub_page)
+            epub_page.uid = f'chapter_{page.serial_tag}'
+
+        return chapters
+
+    def create_epub(self, output_file_name: str) -> None:
+        self.epub_book.set_title(self.title)
+        self.epub_book.set_language('en')
+        self.sort_pages()
+        chapters = self.convert_to_ebook_html()
+        print(chapters)
+        style = 'BODY {color: white;}'
+        nav_css = EpubItem(
+            uid="style_nav", file_name="style/nav.css", media_type="text/css", content=style
+        )
+
+        self.epub_book.add_item(nav_css)
+        self.epub_book.toc = chapters
+        self.epub_book.spine = ['nav'] + chapters
+        self.epub_book.add_item(EpubNcx())
+        for chapter in chapters:
+            self.epub_book.add_item(chapter)
+        self.epub_book.add_item(self.get_epub_css())
+        self.epub_book.add_item(self.get_epub_nav())
+        epub.write_epub(output_file_name, self.epub_book, {})
+
+    @staticmethod
+    def get_epub_css() -> EpubItem:
+        css_content = '''
+           body {
+               font-family: Arial, sans-serif;
+               line-height: 1.6;
+               color: black;
+           }
+           h1, h2 {
+               text-align: center;
+           }
+           '''
+        return EpubItem(
+            uid="style_css", file_name="style/style.css", media_type="text/css", content=css_content
+        )
+
+    @staticmethod
+    def get_epub_nav() -> EpubNav:
+        nav = EpubNav()
+        return nav
+
+    async def run(self, path: str = None, restart = False):
+        try:
+            scrape_task = asyncio.create_task(self.scrape_novel(restart))
+            await scrape_task
+
+            epub_path = path if path is not None else f'epub/{self.title}/chapters{self.start_checkpoint+1}-{self.end_checkpoint}.epub'
+
+            # Ensure the directory exists
+            epub_dir = Path(epub_path).parent
+            if not epub_dir.exists():
+                epub_dir.mkdir(parents=True, exist_ok=True)
+
+            self.create_epub(epub_path)
+        except Exception as e:
+            print(f"{e}")
+            traceback.print_exc()
+        finally:
+            self.driver.quit()  # Ensure Firefox is always closed
 
 
 async def main() -> None:
-    novel_url = "https://boxnovel.vip/novel/necromancer-of-the-shadows/chapter-1-what-do-you-want-to-sacrifice"
-    novel_title = 'Necromancer of the shadows'
-    novel1 = await Novel.create(novel_title, url_for_first_page=novel_url,batch_size=50)
-    print(novel1.selectors)
-    await novel1.single_scraper()
-    await novel1.parallel_cleaner()
+    novel_url = "https://boxnovel.vip/novel/incompatible-interspecies-wives/chapter-1-childhood"
+    novel_title = 'Incompatible Interspecies'
+    novel1 = await Novel.create(novel_title, batch_size=150, url_for_first_page=novel_url)
+    print_novel_pages(novel1)
+    await novel1.run()
+    print_novel_pages(novel1)
     await novel1.quit()
+
+def print_novel_pages(novel:Novel) -> None:
+    for page in novel.pages:
+        print(page)
+
 if __name__ == '__main__':
     asyncio.run(main())
