@@ -1,92 +1,86 @@
 import re
 import unicodedata
-from typing import List, Optional
+from typing import List, Optional, Union
 
 
 class Cleaner:
-    def __init__(self, domain: str, filters: Optional[List[str]] = None, patterns: Optional[List[str]] = None,
-                 clean_data: bool = False) -> None:
+    def __init__(self, domain: str, matchers: Optional[List[str]] = None, clean_data: bool = True) -> None:
         self.domain = domain
         self.clean_data = clean_data
-        self._filters = filters if filters else []
-        self._patterns = patterns if patterns else []
+        self._matchers = matchers if matchers else []
 
     def __str__(self):
-        return f"Cleaner(domain={self.domain}, filters={self.filters}, patterns={self.patterns}, clean_data={self.clean_data})"
+        return f"Cleaner(domain={self.domain}, matchers={self.matchers}, clean_data={self.clean_data})"
 
     def __repr__(self):
         return self.__str__()
 
     @property
-    def filters(self) -> List[str]:
-        return self._filters
+    def matchers(self) -> List[str]:
+        return self._matchers
 
-    @filters.setter
-    def filters(self, value: List[str]) -> None:
-        self._filters = value
+    @matchers.setter
+    def matchers(self, value: List[str]) -> None:
+        self._matchers = value
 
-    @property
-    def patterns(self) -> List[str]:
-        return self._patterns
+    def pop_matchers(self, matcher_value: str) -> None:
+        if matcher_value in self._matchers:
+            self._matchers.remove(matcher_value)
 
-    @patterns.setter
-    def patterns(self, value: List[str]) -> None:
-        self._patterns = value
-
-    def pop_filters(self, filter_value: str) -> None:
-        if filter_value in self._filters:
-            self._filters.remove(filter_value)
-
-    def pop_patterns(self, pattern_value: str) -> None:
-        if pattern_value in self._patterns:
-            self._patterns.remove(pattern_value)
-
-    def remove_pattern(self, data: str) -> str:
-        # Implement your pattern removal logic here
-        for pattern in self._patterns:
-            data = re.sub(pattern, '', data)
+    def remove_matches(self, data: str) -> str:
+        for matcher in self._matchers:
+            data = re.sub(re.escape(matcher), '', data, flags=re.IGNORECASE)
         return data
 
-    def remove_exclusions(self, data: str) -> str:
-        for exclusion in self._filters:
-            data = re.sub(re.escape(exclusion), '', data)
-        return data
-
-    def remove_last_p_tags(self, data: str, depth: int = 0) -> str:
-        # Implement logic to remove last <p> tags based on depth
-        return data
-
-    def clean_text(self, data: List[str]) -> List[str]:
+    def clean_text(self, data: List[str]) -> Union[List[str], str]:
+        global temp_data
         if not self.clean_data:
             return data
 
+        temp_data = data
+        if len(data) <= 2:
+            temp_data = []
+            for item in data:
+                temp_data = temp_data + item.split('\n')
+
         cleaned_data = []
-        for item in data:
+        for item in temp_data:
             item = unicodedata.normalize('NFKC', item)
-            #item = self.remove_pattern(item)
-            #item = self.remove_exclusions(item)
-            #item = self.remove_last_p_tags(item)
+            item = self.remove_matches(item)
             cleaned_data.append(item)
-        cleaned_data = self.test_add(cleaned_data)
+
+        self.add_p_tags(cleaned_data)
         return cleaned_data
 
     def to_dict(self) -> dict:
         return {
             'domain': self.domain,
-            'filters': self._filters,
-            'patterns': self._patterns,
+            'matchers': self._matchers,
             'clean_data': self.clean_data
         }
 
     @staticmethod
     def from_dict(data: dict) -> 'Cleaner':
-        domain = data['domain']
-        filters = data['filters']
-        patterns = data['patterns']
-        clean_data = data['clean_data']
+        domain = data.get('domain', '')
+        clean_data = data.get('clean_data', False)
 
-        return Cleaner(domain, filters, patterns, clean_data)
+        # Check if the new structure is used
+        if 'matchers' in data:
+            matchers = data.get('matchers', [])
+        else:
+            filters = data.get('filters', [])
+            patterns = data.get('patterns', [])
+            matchers = filters + patterns
 
-    def test_add(self,data: List[str]) -> List[str]:
-        data[0] = 'Testing The parallel cleaner for epubs'
-        return data
+        return Cleaner(domain, matchers, clean_data)
+
+    @staticmethod
+    def add_p_tags(data: List[str]) -> None:
+        for i in range(len(data)):
+            data[i] = f"<p> {data[i]} </p>\n"
+
+
+if __name__ == '__main__':
+    new_cleaner = Cleaner("boxnovel.com", ["Mr.Scary", "Boxnovel.com"], clean_data=True)
+    cleaned_string = new_cleaner.remove_matches("Hello to the world of new novels Mr.Scary ||| boXnoVel.com |||")
+    print(cleaned_string)

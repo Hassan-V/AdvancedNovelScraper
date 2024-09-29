@@ -1,6 +1,10 @@
 #StateUtilities.py
+import random
+import time
 from enum import Enum
 from selenium import webdriver
+from selenium.common import WebDriverException
+from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from fake_useragent import UserAgent
 
@@ -36,29 +40,89 @@ class URLElement:
         return {"url":self.url, "url_id":self.url_id, "url_class":self.url_class}
 
 
-def init_driver() -> webdriver.Firefox:
+def get_current_ip(driver):
     """
-    Set up and configure a headless Firefox WebDriver with a custom user agent.
+    Get the current IP address being used by the WebDriver.
 
-    This method creates a headless Firefox WebDriver configured to use a randomly generated user agent,
-    ideal for simulating different browsing contexts.
-
-    :return: webdriver.Firefox instance, a configured Firefox WebDriver.
+    :param driver: The WebDriver instance.
+    :return: The IP address as a string.
     """
+    driver.get("https://api.ipify.org")  # Use a service to get the IP address
+    ip_element = driver.find_element(By.TAG_NAME, "pre")
+    return ip_element.text
 
-    options = FirefoxOptions()
-    options.add_argument('--headless')  # Run in headless mode
-    options.add_argument('--no-sandbox')
+def init_driver(proxies_list: dict, use_proxy=False) -> webdriver.Firefox:
+    max_retries = 5
+    retries = 0
 
-    # Create a UserAgent instance and get a random user agent
-    ua = UserAgent()
-    user_agent = ua.firefox
+    while retries < max_retries:
+        # If use_proxy is enabled, randomly choose a proxy from the JSON data list
+        if use_proxy:
+            proxy = random.choice(proxies_list["data"])
+            proxy_ip_port = f"{proxy['ip']}:{proxy['port']}"
+            protocol = proxy['protocols'][0]
+            print(f"Trying proxy {proxy_ip_port} with protocol {protocol}")
+        else:
+            print("Initializing without proxy.")
+            proxy_ip_port = None  # No proxy
+            protocol = None
 
-    # Set the user agent
-    profile = webdriver.FirefoxProfile()
-    profile.set_preference('general.useragent.override', user_agent)
+        options = FirefoxOptions()
+        options.add_argument('--headless')
+        options.add_argument('--no-sandbox')
+        options.page_load_strategy = 'eager'
 
-    # Create the Firefox driver with the custom profile
-    driver = webdriver.Firefox(options=options)
+        ua = UserAgent()
+        user_agent = ua.firefox
 
-    return driver
+        profile = webdriver.FirefoxProfile()
+        profile.set_preference('general.useragent.override', user_agent)
+        profile.set_preference('permissions.default.image', 2)
+        profile.set_preference('permissions.default.stylesheet', 2)
+        profile.set_preference('dom.ipc.plugins.enabled.libflashplayer.so', 'false')
+        profile.set_preference('browser.cache.disk.enable', True)  # Enable disk cache
+        profile.set_preference('browser.cache.memory.enable', True)  # Enable memory cache
+        profile.set_preference('media.peerconnection.enabled', False)  # Disable WebRTC
+        profile.set_preference('network.dns.disablePrefetch', False)  # Enable DNS prefetching
+        profile.set_preference('network.dns.disablePrefetchFromHTTPS', False)
+
+        # Apply proxy settings only if use_proxy is True
+        if use_proxy:
+            profile.set_preference('network.proxy.type', 1)
+            if protocol == "socks5":
+                profile.set_preference('network.proxy.socks', proxy['ip'])
+                profile.set_preference('network.proxy.socks_port', int(proxy['port']))
+                profile.set_preference('network.proxy.socks_version', 5)
+                profile.set_preference('network.proxy.socks_remote_dns', True)  # Use proxy for DNS
+            else:
+                profile.set_preference('network.proxy.http', proxy['ip'])
+                profile.set_preference('network.proxy.http_port', int(proxy['port']))
+
+        options.profile = profile
+
+        try:
+            driver = webdriver.Firefox(options=options)
+            if use_proxy:
+                print(f"Driver initialized successfully with proxy {proxy_ip_port}")
+            else:
+                print("Driver initialized successfully without proxy")
+
+            current_ip = get_current_ip(driver)
+            print(f"IP Detected: {current_ip}")
+            if use_proxy and proxy_ip_port in current_ip:
+                print(f"Proxy {proxy_ip_port} is working correctly.")
+                return driver
+            elif not use_proxy:
+                return driver
+            else:
+                print(f"Proxy {proxy_ip_port} is leaking. IP address detected: {current_ip}")
+
+        except WebDriverException as e:
+            if use_proxy:
+                print(f"Proxy {proxy_ip_port} failed: {str(e)}")
+            else:
+                print(f"Driver initialization failed: {str(e)}")
+            retries += 1
+            time.sleep(2)
+
+    raise Exception("Max retries reached, unable to initialize a driver.")

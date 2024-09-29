@@ -10,7 +10,7 @@ from NovelScraper import StateUtilities
 
 
 class ContentSelector:
-    def __init__(self, selector_url: str, driver: WebDriver = None):
+    def __init__(self, selector_url: str, driver: WebDriver = None, proxies: Optional[Dict[str, Any]] = None) -> None:
         """
         A class to dynamically select the XPath or CSS Selector for specific content on a webpage.
         Intended to be used once per domain to fetch and store the selector. For scraping and fetching data,
@@ -21,7 +21,7 @@ class ContentSelector:
         """
         self.url = selector_url
         if driver is None:
-            self.driver = StateUtilities.init_driver()
+            self.driver = StateUtilities.init_driver(proxies)
         else:
             self.driver = driver
 
@@ -112,6 +112,7 @@ class ContentSelector:
         self.driver.get(self.url)
         paragraphs = self.driver.find_elements(By.TAG_NAME, 'p')
 
+        print("attempting content selector")
         wrapper_map = self.get_wrapper_elements(paragraphs)
 
         largest_wrapper_info = self.find_largest_wrapper(wrapper_map)

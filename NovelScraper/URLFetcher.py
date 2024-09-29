@@ -2,7 +2,7 @@
 import asyncio
 import re
 import inflect
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 
 from NovelScraper import StateUtilities
 from NovelScraper.Exceptions import *
@@ -14,7 +14,7 @@ from StateUtilities import URLElement
 class URLFetcher:
 
     def __init__(self, url: str = None, current_page_number: int = None, driver: Optional[webdriver.Firefox] = None,
-                 direction: Direction = Direction.FORWARD, depth: int = 1) -> None:
+                 direction: Direction = Direction.FORWARD, depth: int = 1, proxies: Optional[Dict[str, Any]] = None) -> None:
         """
         Initialize the URLFetcher for dynamic URL fetching and attribute extraction.
 
@@ -32,7 +32,7 @@ class URLFetcher:
 
         self.current_page_number: int = current_page_number
         self.url: str = url
-        self.driver = driver if driver else StateUtilities.init_driver()
+        self.driver = driver if driver else StateUtilities.init_driver(proxies)
 
         self.direction = direction
         self.depth: int = depth
