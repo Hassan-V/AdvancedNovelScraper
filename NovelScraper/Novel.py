@@ -626,3 +626,4 @@ def print_novel_pages(novel: Novel) -> None:
 
 if __name__ == '__main__':
     asyncio.run(main())
+    print("Afsos")
