@@ -66,7 +66,7 @@ class Cleaner:
 
         # Check if the new structure is used
         if 'matchers' in data:
-            matchers = data.get('matchers', [])
+            matchers = data.get('matchers', {})
         else:
             filters = data.get('filters', [])
             patterns = data.get('patterns', [])

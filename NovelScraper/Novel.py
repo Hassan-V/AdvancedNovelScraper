@@ -68,6 +68,8 @@ class Novel:
         self.start_chapter_number: int = starting_chap
         self.terminate = True
         self.status_code = 0
+        self.lock = asyncio.Lock()
+        self.checkpoint_increment = True
         self.chapters = []
         self.retries = retries
         self.title: str = title.title()
@@ -357,7 +359,7 @@ class Novel:
 
             content = [element.text for element in content_elements]
 
-            # Fetch next URL
+            # Fetch the next URL
             if self.selectors['url_selector_type'].lower() == 'id':
                 next_url_elements = self.driver.find_elements(By.ID, self.selectors['url_selector_value'])
             else:
@@ -386,11 +388,11 @@ class Novel:
 
         return new_page, next_url
 
-    async def get_complete_novel(self, restart: bool = True, clean: bool = True ) -> None:
+    async def get_complete_novel(self, restart: bool = True, clean: bool = True, from_checkpoint: bool = True ) -> None:
         result = None
         self.cleaner.clean_data = clean
         while result is None:
-            result = await self.run(restart=restart)
+            result = await self.run(restart=restart,continue_from_checkpoint=from_checkpoint )
             self.processed_chapters = len(self.pages)
             self.ignore_current_page = True
             restart = False
@@ -398,53 +400,83 @@ class Novel:
 
         await self.quit()
 
+    async def scrape_novel(self, restart, continue_from_checkpoint=False) -> None:
+        async with self.lock:
 
-    async def scrape_novel(self, restart):
-        start_page = None
-        print("Scraping Start")
-        if restart and len(self.pages):
-            start_page = self.pages[0]
-            url = start_page.url
-            self.pages = []
-            self.processed_chapters = len(self.pages)
+            global new_page
 
-        elif self.end_checkpoint == 0 or len(self.pages) == 0:
-            url = self.url_of_start_page
+            print("Scraping Start")
 
-        else:
-            start_page = self.pages[-1]
-            url = start_page.url
+            if restart and len(self.pages):
+                start_page = self.pages[0]
+                url = start_page.url
+                self.ignore_current_page = False
+                self.processed_chapters = 0
+                self.start_checkpoint = 0
 
-        if len(self.pages) != 0 and self.ignore_current_page and url and not restart:
-            current_page_number = start_page.serial_tag
-            new_page, url = await self.get_chapter(url, current_page_number)
-            print("Ignoring current page ",url)
-            self.ignore_current_page = False
+            elif self.end_checkpoint == 0 or len(self.pages) == 0:
+                url = self.url_of_start_page
 
-        if restart:
-            self.start_checkpoint = 0
-        elif isinstance(start_page, Page):
-            self.start_checkpoint = start_page.serial_tag
-        else:
-            self.start_checkpoint = 0
+            elif not continue_from_checkpoint:
+                start_page = self.pages[-1]
+                url = start_page.url
+                print("Ignoring current page", url)
+                current_page_number = start_page.serial_tag
+                new_page, url = await self.get_chapter(url, current_page_number)
+                print(url)
+                self.ignore_current_page = False
 
-        for i in range(1, self.batch_size + 1):
-            if not url:
-                self.ignore_current_page = True
-                break
-            current_page_number = self.processed_chapters + i
-            new_page, url = await self.get_chapter(url, current_page_number)
-            await self.page_queue.add_page(new_page)
-            self.pages.append(new_page)
+            else:
+                start_page = self.pages[self.end_checkpoint-1]
+                url = start_page.url
+                print("Ignoring current page", url)
+                current_page_number = self.processed_chapters = start_page.serial_tag
+                new_page, url = await self.get_chapter(url, current_page_number)
+                self.start_checkpoint = new_page.serial_tag+1
+                print("Unreal Check Point",self.start_checkpoint)
+                print("Very Much Real Check Point",self.start_checkpoint)
+                self.ignore_current_page = False
+                self.start_checkpoint = new_page.serial_tag
 
-        self.end_checkpoint = self.pages[-1].serial_tag
-        print(self.end_checkpoint)
 
-    def convert_to_ebook_html(self, include_older = False) -> (List[EpubHtml], int):
+            print("Real Check Point",self.start_checkpoint)
+
+            for i in range(1, self.batch_size + 1):
+
+                if not url:
+                    self.ignore_current_page = True
+                    break
+                global new_page
+                current_page_number = self.start_checkpoint + i
+                new_page, url = await self.get_chapter(url, current_page_number)
+
+                # Update pages based on serial_tag
+                if current_page_number - 1 < len(self.pages):
+                    self.pages[current_page_number - 1] = new_page
+                else:
+                    self.pages.append(new_page)
+
+                # Set the end_checkpoint within the loop itself
+
+            self.end_checkpoint = new_page.serial_tag
+
+            self.ignore_current_page = True
+            self.sort_pages()
+            #if self.start_checkpoint == 0:
+                #self.start_checkpoint = 1
+            print("End: ",self.end_checkpoint)
+            print("Start: ", self.start_checkpoint)
+
+    def convert_to_ebook_html(self) -> (List[EpubHtml], int):
         try:
+            print(self.start_checkpoint)
+            #if self.checkpoint_increment:
+                #self.start_checkpoint += 1
+                #self.checkpoint_increment = not self.checkpoint_increment
             relevant_pages = [page for page in self.pages if
                               self.start_checkpoint < page.serial_tag <= self.end_checkpoint]
-            self.start_checkpoint = 0
+            print(relevant_pages)
+
             chapters = []
 
             if not relevant_pages:
@@ -474,6 +506,12 @@ class Novel:
             print("No new chapters found")
             return 101
 
+    def clean_pages(self, first_url: str) -> None:
+        self.url_of_start_page = first_url
+        self.start_checkpoint =  0
+        self.end_checkpoint = 0
+        self.pages = []
+
     def create_epub(self, output_file_name: str) -> Optional[int]:
 
         self.epub_book.set_title(self.title)
@@ -501,6 +539,7 @@ class Novel:
         self.epub_book.add_item(self.get_epub_css())
         self.epub_book.add_item(self.get_epub_nav())
         epub.write_epub(output_file_name, self.epub_book, {})
+        self.epub_book = epub.EpubBook()
 
     @staticmethod
     def get_epub_css() -> EpubItem:
@@ -523,11 +562,15 @@ class Novel:
         nav = EpubNav()
         return nav
 
-    async def run(self, path: str = None, restart=False):
+    async def run(self, path: str = None, restart=False, continue_from_checkpoint=True, start_from_chap= None) -> Optional[int]:
         try:
+            self.sort_pages()
             self.driver = StateUtilities.init_driver(proxies_list = self.proxy_list)
-            scrape_task = asyncio.create_task(self.scrape_novel(restart))
+            scrape_task = asyncio.create_task(self.scrape_novel(restart, continue_from_checkpoint))
             await scrape_task
+
+            if start_from_chap is None:
+
 
             epub_path = path if path is not None else f'epub/{self.title}/{self.title} {self.start_checkpoint + 1}-{self.end_checkpoint}.epub'
 
@@ -567,12 +610,14 @@ class Novel:
 
 
 async def main() -> None:
-    #novel_url = "https://boxnovel.vip/novel/im-leveling-up-too-quickly/chapter-1-flawless-dao-foundation"
+    url = "https://novelbuddy.io/novel/unscientific-beast-taming/chapter-1-the-era-of-beasts"
     novel_title = 'Unscientific Beast Taming'
-    novel1 = await Novel.create(novel_title, batch_size=150, clean=True)
-    novel1.cleaner.matchers.append("Translator: Atlas Studios Editor: Atlas Studios ")
-    await novel1.get_complete_novel(restart=True)
-    #await novel1.run()
+    novel1 = await Novel.create(novel_title, batch_size=150, clean=True, url_for_first_page=url)
+    #novel1.clean_pages(url)
+    novel1.batch_size = 150
+
+    #await novel1.get_complete_novel(restart=True)
+    await novel1.run()
 
 def print_novel_pages(novel: Novel) -> None:
     for page in novel.pages:
