@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlparse, urljoin
 
-import aiohttp
 from selenium.webdriver.common.by import By
 
 from NovelScraper import StateUtilities
@@ -223,6 +222,8 @@ class Novel:
             print(f"Error parsing URL: {e}")
             return None
 
+
+
     @staticmethod
     def ensure_integer(_prompt: str) -> int:
         """
@@ -294,6 +295,7 @@ class Novel:
         """
         await self.configure_url_selector(depth)
         await self.configure_content_selector()
+        self.normalize_selectors()
         self.selectors_configured = True
 
     async def configure_url_selector(self, depth: int) -> None:
@@ -330,13 +332,12 @@ class Novel:
             self.selectors['content_selector_type'] = "class"
             self.selectors['content_selector_value'] = content_selectors['class']
 
-        print(self.selectors)
         return
 
     async def quit(self):
         self.sort_pages()
         await self.db_handler.update({'title': self.title, 'domain': self.domain}, self.to_dict())
-        self.driver.quit()
+        #self.driver.quit()
 
     async def get_chapter(self, chapter_url, chap_num):
         chapter_number = chap_num
@@ -344,8 +345,12 @@ class Novel:
         counter = 1
         retries = self.retries
 
+        #await asyncio.sleep(2)  # Non-blocking 2-second delay
+
         new_page = None
         next_url = None
+
+
 
         while counter <= retries:
             # Fetch content
@@ -353,22 +358,29 @@ class Novel:
                 content_elements = self.driver.find_elements(By.ID, self.selectors['content_selector_value'])
             else:
                 content_elements = self.driver.find_elements(By.CLASS_NAME, self.selectors['content_selector_value'])
+                #print("news")
+                #print(content_elements)
 
             #for element in content_elements:
             #print(element.text)
 
+            #print(self.driver.page_source)
+
             content = [element.text for element in content_elements]
+            #print(content)
 
             # Fetch the next URL
             if self.selectors['url_selector_type'].lower() == 'id':
                 next_url_elements = self.driver.find_elements(By.ID, self.selectors['url_selector_value'])
             else:
                 next_url_elements = self.driver.find_elements(By.CLASS_NAME, self.selectors['url_selector_value'])
+                #print(next_url_elements)
 
             next_url = None
             if next_url_elements:
                 next_url_element = next_url_elements[0]
                 href = next_url_element.get_attribute('href')
+                #print(href)
 
                 # Convert relative URLs to absolute URLs using urljoin
                 if href:
@@ -380,7 +392,8 @@ class Novel:
                 if next_url and content:
                     new_page = Page(chapter_url, chapter_number, content)
                     print(new_page)
-                    return new_page, next_url
+                    if new_page is not None:
+                        return new_page, next_url
 
                 print("Attempt Failed")
 
@@ -400,14 +413,16 @@ class Novel:
 
         await self.quit()
 
-    async def scrape_novel(self, restart, continue_from_checkpoint=False) -> None:
+    async def scrape_novel(self, restart, continue_from_checkpoint: bool=False, start_from_chap: int=None) -> None:
         async with self.lock:
 
-            global new_page
-
+            new_page = None
+            print(start_from_chap)
+            print(continue_from_checkpoint)
             print("Scraping Start")
 
             if restart and len(self.pages):
+                print("Attempting to get the first page")
                 start_page = self.pages[0]
                 url = start_page.url
                 self.ignore_current_page = False
@@ -418,7 +433,11 @@ class Novel:
                 url = self.url_of_start_page
 
             elif not continue_from_checkpoint:
-                start_page = self.pages[-1]
+                self.sort_pages()
+                if start_from_chap is None:
+                    start_page = self.pages[-1]
+                else:
+                    start_page = self.pages[start_from_chap-1]
                 url = start_page.url
                 print("Ignoring current page", url)
                 current_page_number = start_page.serial_tag
@@ -427,14 +446,15 @@ class Novel:
                 self.ignore_current_page = False
 
             else:
-                start_page = self.pages[self.end_checkpoint-1]
+                checkpoint = self.last_batch_start_checkpoint()
+                start_page = self.pages[checkpoint-1]
                 url = start_page.url
                 print("Ignoring current page", url)
                 current_page_number = self.processed_chapters = start_page.serial_tag
                 new_page, url = await self.get_chapter(url, current_page_number)
                 self.start_checkpoint = new_page.serial_tag+1
-                print("Unreal Check Point",self.start_checkpoint)
-                print("Very Much Real Check Point",self.start_checkpoint)
+                #print("Unreal Check Point",self.start_checkpoint)
+                #print("Very Much Real Check Point",self.start_checkpoint)
                 self.ignore_current_page = False
                 self.start_checkpoint = new_page.serial_tag
 
@@ -446,7 +466,6 @@ class Novel:
                 if not url:
                     self.ignore_current_page = True
                     break
-                global new_page
                 current_page_number = self.start_checkpoint + i
                 new_page, url = await self.get_chapter(url, current_page_number)
 
@@ -457,8 +476,9 @@ class Novel:
                     self.pages.append(new_page)
 
                 # Set the end_checkpoint within the loop itself
+                #print(new_page)
+                self.end_checkpoint = new_page.serial_tag
 
-            self.end_checkpoint = new_page.serial_tag
 
             self.ignore_current_page = True
             self.sort_pages()
@@ -469,13 +489,13 @@ class Novel:
 
     def convert_to_ebook_html(self) -> (List[EpubHtml], int):
         try:
-            print(self.start_checkpoint)
+            #print(self.start_checkpoint)
             #if self.checkpoint_increment:
                 #self.start_checkpoint += 1
                 #self.checkpoint_increment = not self.checkpoint_increment
             relevant_pages = [page for page in self.pages if
                               self.start_checkpoint < page.serial_tag <= self.end_checkpoint]
-            print(relevant_pages)
+            #print(relevant_pages)
 
             chapters = []
 
@@ -524,7 +544,7 @@ class Novel:
 
             return 201
 
-        print(chapters)
+        #print(chapters)
         style = 'BODY {color: white;}'
         nav_css = EpubItem(
             uid="style_nav", file_name="style/nav.css", media_type="text/css", content=style
@@ -562,15 +582,18 @@ class Novel:
         nav = EpubNav()
         return nav
 
+    def last_batch_start_checkpoint(self) -> int:
+        limit = len(self.pages)
+        diff = limit % self.batch_size
+        checkpoint = limit - diff
+        return checkpoint
+
     async def run(self, path: str = None, restart=False, continue_from_checkpoint=True, start_from_chap= None) -> Optional[int]:
         try:
             self.sort_pages()
             self.driver = StateUtilities.init_driver(proxies_list = self.proxy_list)
-            scrape_task = asyncio.create_task(self.scrape_novel(restart, continue_from_checkpoint))
+            scrape_task = asyncio.create_task(self.scrape_novel(restart, continue_from_checkpoint, start_from_chap))
             await scrape_task
-
-            if start_from_chap is None:
-
 
             epub_path = path if path is not None else f'epub/{self.title}/{self.title} {self.start_checkpoint + 1}-{self.end_checkpoint}.epub'
 
@@ -597,33 +620,38 @@ class Novel:
 
     @staticmethod
     async def get_proxies():
-        url = "https://proxylist.geonode.com/api/proxy-list?anonymityLevel=elite&protocols=socks5&limit=500&page=1&sort_by=lastChecked&sort_type=desc"
+        return None
 
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    return data
-                else:
-                    print(f"Failed to retrieve proxies. Status code: {response.status}")
-                    return None
+    def normalize_selectors(self):
+        for selector in self.selectors:
+            if " " in self.selectors[selector]:
+                new_classes = self.selectors[selector].split(" ")
+                self.selectors[selector] = new_classes[1]
 
+    async def add_filter_to_domain(self, domain: str, filter: str) -> None:
+        all_novels = await self.db_handler.get_all_novels()
+        for novel in all_novels:
+            if novel["domain"] == domain:
+                updated_novel = Novel(title=novel['title'],url_for_first_page=novel['url_of_start_page'])
+                updated_novel.cleaner.matchers.append(filter)
+                await updated_novel.quit()
 
 async def main() -> None:
-    url = "https://novelbuddy.io/novel/unscientific-beast-taming/chapter-1-the-era-of-beasts"
-    novel_title = 'Unscientific Beast Taming'
-    novel1 = await Novel.create(novel_title, batch_size=150, clean=True, url_for_first_page=url)
-    #novel1.clean_pages(url)
-    novel1.batch_size = 150
+    url = "https://boxnovel.com/novel/as-a-magnate-i-started-checking-in-at-a-convenience-store/chapter-1/"
+    novel_title = 'I Started Checking in at a Convenience Store'
+    novel1 = await Novel.create(novel_title, batch_size=150, clean=True,url_for_first_page=url)
 
-    #await novel1.get_complete_novel(restart=True)
+    #novel1.cleaner.clean_data = True
+    #novel1.clean_pages(url)
+    #novel1.cleaner.matchers.append("рlease,reading On ΒΟXΝOVEL.ΣʘM")
+    #novel1.cleaner.matchers.append("Dịch giả: 549690339")
+    #novel1.cleaner.matchers.append("Translator: 549690339")
+
     await novel1.run()
 
 def print_novel_pages(novel: Novel) -> None:
     for page in novel.pages:
         print(page)
 
-
 if __name__ == '__main__':
     asyncio.run(main())
-    print("Afsos")

@@ -102,20 +102,8 @@ def init_driver(proxies_list: dict, use_proxy=False) -> webdriver.Firefox:
 
         try:
             driver = webdriver.Firefox(options=options)
-            if use_proxy:
-                print(f"Driver initialized successfully with proxy {proxy_ip_port}")
-            else:
-                print("Driver initialized successfully without proxy")
-
-            current_ip = get_current_ip(driver)
-            print(f"IP Detected: {current_ip}")
-            if use_proxy and proxy_ip_port in current_ip:
-                print(f"Proxy {proxy_ip_port} is working correctly.")
-                return driver
-            elif not use_proxy:
-                return driver
-            else:
-                print(f"Proxy {proxy_ip_port} is leaking. IP address detected: {current_ip}")
+            print("Driver initialized successfully without proxy")
+            return driver
 
         except WebDriverException as e:
             if use_proxy:

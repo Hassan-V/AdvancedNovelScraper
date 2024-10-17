@@ -2,7 +2,7 @@ from sqlite3 import DatabaseError
 
 import motor.motor_asyncio
 import os
-from typing import Optional, List
+from typing import Optional, List, Union
 
 
 class DatabaseHandler:
@@ -105,3 +105,25 @@ class DatabaseHandler:
             await client.drop_database(db)
         except DatabaseError:
             await client.create_database(db)
+
+    async def get_all_novels(self, only_titles: bool = False, filters: dict = None) -> Union[List[dict], List[str]]:
+        """
+        Retrieves all novels, optionally only fetching the titles and allowing for filters.
+
+        Args:
+            only_titles (bool): Whether to return only the titles of the novels.
+            filters (dict): Optional filters to apply when retrieving novels.
+
+        Returns:
+            List[dict]: A list of novels or novel titles.
+        """
+        filters = filters or {}
+        projection = {"title": 1} if only_titles else None
+
+        cursor = self.collection.find(filters, projection)
+        novels = await cursor.to_list(length=None)
+
+        if only_titles:
+            return [novel['title'] for novel in novels]
+
+        return novels
