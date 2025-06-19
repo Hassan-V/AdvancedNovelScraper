@@ -33,7 +33,7 @@ trio==0.26.2
 trio-websocket==0.11.1
 typeguard==4.3.0
 typing_extensions==4.12.2
-urllib3==2.2.2
+urllib3==2.5.0
 webdriver-manager==4.0.2
 websocket-client==1.8.0
 word2number==1.1
